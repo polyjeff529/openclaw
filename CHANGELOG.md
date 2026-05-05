@@ -66,6 +66,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- TUI/footer: emit a live `model_switch` agent event before each `runWithModelFallback` candidate attempt and update the TUI session footer from that stream so the model/provider line reflects the candidate currently being tried during a fallback chain instead of staying stuck on the last-completed run's model. Fixes #66468. Thanks @polyjeff529.
 - Update/restart: probe managed Gateway restarts with the service environment and add a Docker product lane that exercises candidate-owned `openclaw update --yes --json` restarts, so SecretRef-backed local gateway auth cannot regress behind mocked restart checks. Thanks @vincentkoc.
 - Plugins/install: honor the beta update channel for onboarding and doctor-managed plugin installs by requesting floating npm and ClawHub specs with `@beta` while keeping persistent install records on the catalog default. Thanks @vincentkoc.
 - WhatsApp/onboarding: canonicalize setup and pairing allowlist entries to WhatsApp's digit-only phone ids while still accepting E.164, JID, and `whatsapp:` inputs, so personal-phone allowlists match WhatsApp Web sender ids after setup. Thanks @vincentkoc.

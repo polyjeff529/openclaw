@@ -911,6 +911,103 @@ describe("tui-event-handlers: handleAgentEvent", () => {
 
     expect(loadHistory).toHaveBeenCalledTimes(1);
   });
+
+  it("updates session footer when model_switch event arrives during fallback (#66468)", () => {
+    // Reporter scenario: gateway is cycling through fallback providers because
+    // the primary failed. The TUI footer was reading state.sessionInfo.model{,Provider}
+    // populated from listSessions (post-run), so it stayed stuck on the
+    // last-completed run's model while runWithModelFallback was actually
+    // attempting different providers. The new model_switch stream emits at
+    // each candidate attempt; the handler must update the footer fields
+    // even though sessionRuns hasn't registered the run yet.
+    const { state, tui, handleAgentEvent } = createHandlersHarness({
+      state: {
+        sessionInfo: {
+          verboseLevel: "on",
+          modelProvider: "openai-codex",
+          model: "gpt-5.5",
+        },
+      },
+    });
+
+    // Note: runId is a fresh fallback runId NOT in sessionRuns/finalizedRuns —
+    // the run-id filter would drop this event. The fix routes model_switch
+    // by sessionKey instead.
+    handleAgentEvent({
+      runId: "run-fallback-not-yet-registered",
+      sessionKey: state.currentSessionKey,
+      stream: "model_switch",
+      data: {
+        phase: "attempt",
+        provider: "nvidia",
+        model: "nemotron-4-340b",
+        attempt: 3,
+        total: 4,
+        isPrimary: false,
+      },
+    } as AgentEvent);
+
+    expect(state.sessionInfo.modelProvider).toBe("nvidia");
+    expect(state.sessionInfo.model).toBe("nemotron-4-340b");
+    expect(tui.requestRender).toHaveBeenCalled();
+  });
+
+  it("ignores model_switch event for a different session", () => {
+    // Cross-session pin: a fallback running in session A must not rewrite
+    // the footer of session B. The handler matches by sessionKey, so an
+    // event with a different sessionKey is dropped.
+    const { state, tui, handleAgentEvent } = createHandlersHarness({
+      state: {
+        currentSessionKey: "agent:main:main",
+        sessionInfo: {
+          verboseLevel: "on",
+          modelProvider: "openai-codex",
+          model: "gpt-5.5",
+        },
+      },
+    });
+
+    handleAgentEvent({
+      runId: "run-other-session",
+      sessionKey: "agent:other:other",
+      stream: "model_switch",
+      data: {
+        phase: "attempt",
+        provider: "nvidia",
+        model: "nemotron-4-340b",
+      },
+    } as AgentEvent);
+
+    expect(state.sessionInfo.modelProvider).toBe("openai-codex");
+    expect(state.sessionInfo.model).toBe("gpt-5.5");
+    expect(tui.requestRender).not.toHaveBeenCalled();
+  });
+
+  it("ignores model_switch event with neither provider nor model populated", () => {
+    // Defensive: a malformed model_switch payload (e.g. data missing both
+    // provider and model strings) must not blank out the footer. The
+    // handler short-circuits when both fields are empty.
+    const { state, tui, handleAgentEvent } = createHandlersHarness({
+      state: {
+        sessionInfo: {
+          verboseLevel: "on",
+          modelProvider: "openai-codex",
+          model: "gpt-5.5",
+        },
+      },
+    });
+
+    handleAgentEvent({
+      runId: "run-fallback",
+      sessionKey: state.currentSessionKey,
+      stream: "model_switch",
+      data: { phase: "attempt" },
+    } as AgentEvent);
+
+    expect(state.sessionInfo.modelProvider).toBe("openai-codex");
+    expect(state.sessionInfo.model).toBe("gpt-5.5");
+    expect(tui.requestRender).not.toHaveBeenCalled();
+  });
 });
 
 describe("tui-event-handlers: streaming watchdog", () => {

@@ -3,6 +3,7 @@ import {
   resolveAgentModelPrimaryValue,
 } from "../config/model-input.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import { emitAgentEvent } from "../infra/agent-events.js";
 import { formatErrorMessage } from "../infra/errors.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { createLazyImportLoader } from "../shared/lazy-promise.js";
@@ -838,6 +839,29 @@ export async function runWithModelFallback<T>(params: {
     const requestedModel = requestedCandidate
       ? sameModelCandidate(candidate, requestedCandidate)
       : false;
+    // Emit a live model-switch event before attempting each candidate so
+    // subscribers (TUI footer, Control UI, etc.) can show the provider/model
+    // currently being tried instead of the stale post-run sessionInfo value.
+    // The TUI footer used to display the last-completed run's model during
+    // fallback chains, making it look like a different provider was active —
+    // see [GitHub #66468]. Only emit when we have a runId to scope the event;
+    // skip otherwise so headless callers (cron, batch) don't generate ghost
+    // events on a runId of "".
+    if (params.runId) {
+      emitAgentEvent({
+        runId: params.runId,
+        sessionKey: params.sessionId,
+        stream: "model_switch",
+        data: {
+          phase: "attempt",
+          provider: candidate.provider,
+          model: candidate.model,
+          attempt: i + 1,
+          total: candidates.length,
+          isPrimary,
+        },
+      });
+    }
     let runOptions: ModelFallbackRunOptions | undefined;
     let attemptedDuringCooldown = false;
     let transientProbeProviderForAttempt: string | null = null;

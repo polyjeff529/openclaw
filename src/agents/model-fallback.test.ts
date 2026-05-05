@@ -435,6 +435,107 @@ describe("runWithModelFallback", () => {
     expect(result.attempts[0].reason).toBe("unknown");
   });
 
+  it("emits a model_switch agent event before each candidate attempt (#66468)", async () => {
+    // Pin the live attempt-by-attempt model broadcast that the TUI footer
+    // reads. The reporter on #66468 saw the footer stuck on the last-completed
+    // run's model while runWithModelFallback was actually trying different
+    // providers; the listener side reads model_switch off this stream.
+    const { onAgentEvent, resetAgentEventsForTest } = await import("../infra/agent-events.js");
+    resetAgentEventsForTest();
+    const events: Array<{ stream: string; sessionKey?: string; data: Record<string, unknown> }> =
+      [];
+    const unsubscribe = onAgentEvent((evt) => {
+      if (evt.stream === "model_switch") {
+        events.push({ stream: evt.stream, sessionKey: evt.sessionKey, data: evt.data });
+      }
+    });
+
+    try {
+      const cfg = makeCfg({
+        agents: {
+          defaults: {
+            model: {
+              primary: "openai/gpt-4.1-mini",
+              fallbacks: ["anthropic/claude-haiku-3-5"],
+            },
+          },
+        },
+      });
+      const run = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("transient error"))
+        .mockResolvedValueOnce("ok");
+
+      const result = await runWithModelFallback({
+        cfg,
+        provider: "openai",
+        model: "gpt-4.1-mini",
+        runId: "run-fallback-66468",
+        sessionId: "agent:main:main",
+        run,
+      });
+
+      expect(result.result).toBe("ok");
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({
+        stream: "model_switch",
+        data: {
+          phase: "attempt",
+          provider: "openai",
+          model: "gpt-4.1-mini",
+          attempt: 1,
+          isPrimary: true,
+        },
+      });
+      expect(events[1]).toMatchObject({
+        stream: "model_switch",
+        data: {
+          phase: "attempt",
+          provider: "anthropic",
+          model: "claude-haiku-3-5",
+          attempt: 2,
+          isPrimary: false,
+        },
+      });
+    } finally {
+      unsubscribe();
+      resetAgentEventsForTest();
+    }
+  });
+
+  it("does not emit model_switch events when runId is missing (#66468)", async () => {
+    // Headless callers (cron, batch, ad-hoc CLI invocations) sometimes call
+    // runWithModelFallback without a runId. The emit gate must skip those so
+    // we don't generate ghost events on a runId of "" that no subscriber
+    // can route. Negative pin so a future change can't accidentally emit
+    // unrouteable events.
+    const { onAgentEvent, resetAgentEventsForTest } = await import("../infra/agent-events.js");
+    resetAgentEventsForTest();
+    const events: Array<{ stream: string }> = [];
+    const unsubscribe = onAgentEvent((evt) => {
+      if (evt.stream === "model_switch") {
+        events.push({ stream: evt.stream });
+      }
+    });
+
+    try {
+      const cfg = makeCfg();
+      const run = vi.fn().mockResolvedValueOnce("ok");
+
+      await runWithModelFallback({
+        cfg,
+        provider: "openai",
+        model: "gpt-4.1-mini",
+        run,
+      });
+
+      expect(events).toHaveLength(0);
+    } finally {
+      unsubscribe();
+      resetAgentEventsForTest();
+    }
+  });
+
   it("keeps raw provider schema errors in fallback summaries", async () => {
     const cfg = makeCfg({
       agents: {

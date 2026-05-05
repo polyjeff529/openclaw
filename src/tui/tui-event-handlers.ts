@@ -467,6 +467,30 @@ export function createEventHandlers(context: EventHandlerContext) {
     }
     const evt = payload as AgentEvent;
     syncSessionKey();
+    // model_switch fires inside runWithModelFallback, before the agent run is
+    // registered into sessionRuns/finalizedRuns. The run-id filter below
+    // would drop it. Match by sessionKey instead so the footer reflects the
+    // candidate currently being attempted, not the last-completed run's
+    // model — fixes the stale-footer behavior reported in [GitHub #66468].
+    if (evt.stream === "model_switch") {
+      if (!isSameSessionKey(evt.sessionKey, state.currentSessionKey)) {
+        return;
+      }
+      const data = evt.data ?? {};
+      const provider = asString(data.provider, "");
+      const model = asString(data.model, "");
+      if (!provider && !model) {
+        return;
+      }
+      if (provider) {
+        state.sessionInfo.modelProvider = provider;
+      }
+      if (model) {
+        state.sessionInfo.model = model;
+      }
+      tui.requestRender();
+      return;
+    }
     // Agent events (tool streaming, lifecycle) are emitted per-run. Filter against the
     // active chat run id, not the session id. Tool results can arrive after the chat
     // final event, so accept finalized runs for tool updates.

@@ -14,6 +14,11 @@ export type AgentEventStream =
   | "patch"
   | "compaction"
   | "thinking"
+  // Live attempt-by-attempt model/provider broadcast during runWithModelFallback,
+  // so subscribers (TUI footer, Control UI) can show the provider/model
+  // currently being tried instead of stale post-run sessionInfo values.
+  // See [GitHub #66468].
+  | "model_switch"
   | (string & {});
 
 export type AgentItemEventPhase = "start" | "update" | "end";
